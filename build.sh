@@ -3,12 +3,15 @@
 set -e
 
 export OPTIMIZE="-Os"
+# RNNoise has no wasm SIMD code of its own, Emscripten translates its AVX2 code to it
+export SIMD="-msimd128 -mavx2"
 export LDFLAGS=${OPTIMIZE}
 export CFLAGS=${OPTIMIZE}
 export CXXFLAGS=${OPTIMIZE}
 
 ENTRY_POINT="rnnoise.js"
 ENTRY_POINT_SYNC="rnnoise-sync.js"
+ENTRY_POINT_SYNC_SIMD="rnnoise-sync-simd.js"
 MODULE_CREATE_NAME="createRNNWasmModule"
 MODULE_CREATE_NAME_SYNC="createRNNWasmModuleSync"
 RNN_EXPORTED_FUNCTIONS="['_rnnoise_process_frame', '_rnnoise_init', '_rnnoise_destroy', '_rnnoise_create', '_malloc', '_free']"
@@ -42,13 +45,14 @@ echo "============================================="
     -g2 \
     -s STRICT=1 \
     -s ALLOW_MEMORY_GROWTH=1 \
+    -s STACK_SIZE=1MB \
     -s MALLOC=emmalloc \
     -s MODULARIZE=1 \
     -s ENVIRONMENT="web,worker" \
     -s EXPORT_ES6=1 \
-    -s USE_ES6_IMPORT_META=0 \
     -s EXPORT_NAME=${MODULE_CREATE_NAME} \
     -s EXPORTED_FUNCTIONS="${RNN_EXPORTED_FUNCTIONS}" \
+    -s EXPORTED_RUNTIME_METHODS="['HEAPF32']" \
     .libs/librnnoise.${SO_SUFFIX} \
     -o ./$ENTRY_POINT
 
@@ -57,17 +61,39 @@ echo "============================================="
     ${OPTIMIZE} \
     -g2 \
     -s ALLOW_MEMORY_GROWTH=1 \
+    -s STACK_SIZE=1MB \
     -s MALLOC=emmalloc \
     -s MODULARIZE=1 \
     -s ENVIRONMENT="web,worker" \
     -s EXPORT_ES6=1 \
-    -s USE_ES6_IMPORT_META=1 \
     -s WASM_ASYNC_COMPILATION=0 \
     -s SINGLE_FILE=1 \
     -s EXPORT_NAME=${MODULE_CREATE_NAME_SYNC} \
     -s EXPORTED_FUNCTIONS="${RNN_EXPORTED_FUNCTIONS}" \
+    -s EXPORTED_RUNTIME_METHODS="['HEAPF32']" \
     .libs/librnnoise.${SO_SUFFIX} \
     -o ./$ENTRY_POINT_SYNC
+
+  # Rebuild librnnoise with SIMD and compile it the same way as the sync loading module.
+  emmake make clean
+  emmake make V=1 CFLAGS="${OPTIMIZE} ${SIMD}" LDFLAGS='-s INITIAL_MEMORY=32MB -s MAXIMUM_MEMORY=64MB'
+
+  emcc \
+    ${OPTIMIZE} ${SIMD} \
+    -g2 \
+    -s ALLOW_MEMORY_GROWTH=1 \
+    -s STACK_SIZE=1MB \
+    -s MALLOC=emmalloc \
+    -s MODULARIZE=1 \
+    -s ENVIRONMENT="web,worker" \
+    -s EXPORT_ES6=1 \
+    -s WASM_ASYNC_COMPILATION=0 \
+    -s SINGLE_FILE=1 \
+    -s EXPORT_NAME=${MODULE_CREATE_NAME_SYNC} \
+    -s EXPORTED_FUNCTIONS="${RNN_EXPORTED_FUNCTIONS}" \
+    -s EXPORTED_RUNTIME_METHODS="['HEAPF32']" \
+    .libs/librnnoise.${SO_SUFFIX} \
+    -o ./$ENTRY_POINT_SYNC_SIMD
 
   # Create output folder
   rm -rf ../dist
@@ -76,6 +102,7 @@ echo "============================================="
   # Move artifacts
   mv $ENTRY_POINT ../dist/
   mv $ENTRY_POINT_SYNC ../dist/
+  mv $ENTRY_POINT_SYNC_SIMD ../dist/
   mv rnnoise.wasm ../dist/
 
   # Clean cluttter
